@@ -1,0 +1,321 @@
+version: '3.8'
+
+networks:
+  sre_swarm_network:
+    driver: overlay
+    attachable: true
+
+volumes:
+  swarm_postgres_data:
+  swarm_redis_data:
+  swarm_prometheus_data:
+  swarm_grafana_data:
+
+services:
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: sre_user
+      POSTGRES_PASSWORD: sre_password_2024
+      POSTGRES_DB: postgres
+    volumes:
+      - swarm_postgres_data:/var/lib/postgresql/data
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sre_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - swarm_redis_data:/data
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  auth-service:
+    image: sre-auth-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: auth_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      JWT_SECRET_KEY: sre-jwt-secret-key-2024-change-in-production
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  product-service:
+    image: sre-product-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: product_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 256M
+
+  order-service:
+    image: sre-order-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: order_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+      SIMULATE_DATABASE_FAILURE: "false"
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 3
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5003/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  payment-service:
+    image: sre-payment-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: payment_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 256M
+
+  notification-service:
+    image: sre-notification-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: notification_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 256M
+
+  user-profile-service:
+    image: sre-user-profile-service:latest
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: profile_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      resources:
+        limits:
+          memory: 256M
+
+  api-gateway:
+    image: sre-api-gateway:latest
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:5001
+      PRODUCT_SERVICE_URL: http://product-service:5002
+      ORDER_SERVICE_URL: http://order-service:5003
+      PAYMENT_SERVICE_URL: http://payment-service:5004
+      NOTIFICATION_SERVICE_URL: http://notification-service:5005
+      USER_PROFILE_SERVICE_URL: http://user-profile-service:5006
+    ports:
+      - "5000:5000"
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          memory: 256M
+
+  frontend:
+    image: sre-frontend:latest
+    ports:
+      - "80:80"
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: rolling
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          memory: 64M
+
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    volumes:
+      - swarm_prometheus_data:/prometheus
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+      - source: prometheus_alerts
+        target: /etc/prometheus/alert.rules.yml
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9090:9090"
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      resources:
+        limits:
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:10.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - swarm_grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - sre_swarm_network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      resources:
+        limits:
+          memory: 256M
+
+configs:
+  prometheus_config:
+    file: ./monitoring/prometheus/prometheus.yml
+  prometheus_alerts:
+    file: ./monitoring/prometheus/alert.rules.yml

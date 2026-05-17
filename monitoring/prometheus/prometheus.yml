@@ -1,0 +1,62 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'sre-endterm-monitor'
+    environment: 'production'
+
+rule_files:
+  - "alert.rules.yml"
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+scrape_configs:
+
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'api-gateway'
+    static_configs:
+      - targets: ['api-gateway:5000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'auth-service'
+    static_configs:
+      - targets: ['auth-service:5001']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'product-service'
+    static_configs:
+      - targets: ['product-service:5002']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'order-service'
+    static_configs:
+      - targets: ['order-service:5003']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'payment-service'
+    static_configs:
+      - targets: ['payment-service:5004']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'notification-service'
+    static_configs:
+      - targets: ['notification-service:5005']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  - job_name: 'user-profile-service'
+    static_configs:
+      - targets: ['user-profile-service:5006']
+    metrics_path: '/metrics'
+    scrape_interval: 15s

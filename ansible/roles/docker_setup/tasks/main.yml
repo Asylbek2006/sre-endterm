@@ -1,0 +1,100 @@
+---
+- name: Update apt package cache
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Install required system packages for Docker
+  apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+      - lsb-release
+      - software-properties-common
+      - git
+      - python3-pip
+    state: present
+  become: true
+
+- name: Add Docker official GPG key
+  apt_key:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    state: present
+  become: true
+
+- name: Add Docker official repository to apt sources
+  apt_repository:
+    repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+    state: present
+    filename: docker
+  become: true
+
+- name: Install Docker Engine and Docker Compose plugin
+  apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+  become: true
+
+- name: Ensure Docker service is started and enabled on boot
+  systemd:
+    name: docker
+    state: started
+    enabled: true
+  become: true
+
+- name: Add the ubuntu user to the docker group for passwordless access
+  user:
+    name: "{{ ansible_user }}"
+    groups: docker
+    append: true
+  become: true
+
+- name: Verify Docker installation by checking version
+  command: docker --version
+  register: docker_version_output
+  changed_when: false
+
+- name: Display installed Docker version
+  debug:
+    msg: "Docker installed: {{ docker_version_output.stdout }}"
+
+- name: Configure Docker daemon with logging and resource limits
+  copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "100m",
+          "max-file": "3"
+        },
+        "default-ulimits": {
+          "nofile": {
+            "Hard": 65536,
+            "Name": "nofile",
+            "Soft": 65536
+          }
+        }
+      }
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  notify: Restart Docker service
+
+- name: Install Docker SDK for Python (required for Ansible Docker modules)
+  pip:
+    name:
+      - docker
+      - docker-compose
+    state: present
+  become: true

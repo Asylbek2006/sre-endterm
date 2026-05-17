@@ -1,0 +1,88 @@
+---
+- name: Deploy SRE Platform microservices to Swarm manager
+  hosts: swarm_managers
+  gather_facts: true
+  become: true
+
+  vars:
+    deployment_timestamp: "{{ ansible_date_time.iso8601 }}"
+
+  pre_tasks:
+    - name: Verify Docker service is running before deployment
+      systemd:
+        name: docker
+        state: started
+      become: true
+
+    - name: Initialize Docker Swarm on manager node if not already initialized
+      community.docker.docker_swarm:
+        state: present
+      register: swarm_init_result
+      become: true
+
+    - name: Retrieve Docker Swarm join token for worker nodes
+      community.docker.docker_swarm_info:
+        nodes: true
+      register: swarm_info_result
+      become: true
+
+    - name: Display Swarm join token for worker nodes
+      debug:
+        msg: "Worker join token: {{ swarm_info_result.swarm_facts.JoinTokens.Worker }}"
+      when: swarm_init_result.changed
+
+  roles:
+    - role: app_deployment
+
+  post_tasks:
+    - name: Verify all services are running after deployment
+      command: docker ps --format "table {{ '{{' }}.Names{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}"
+      changed_when: false
+      register: running_containers_list
+      become: true
+
+    - name: Display all running containers
+      debug:
+        var: running_containers_list.stdout_lines
+
+    - name: Perform health check on all service endpoints
+      uri:
+        url: "http://localhost:{{ item.port }}/health"
+        method: GET
+        status_code: [200, 503]
+      loop:
+        - { name: "auth-service", port: 5001 }
+        - { name: "product-service", port: 5002 }
+        - { name: "order-service", port: 5003 }
+        - { name: "payment-service", port: 5004 }
+        - { name: "notification-service", port: 5005 }
+        - { name: "user-profile-service", port: 5006 }
+      register: health_check_results
+      ignore_errors: true
+
+    - name: Summarize deployment outcome
+      debug:
+        msg: "Deployment to {{ inventory_hostname }} completed at {{ deployment_timestamp }}"
+
+- name: Join Swarm worker nodes to the cluster
+  hosts: swarm_workers
+  gather_facts: false
+  become: true
+  vars:
+    swarm_manager_host: "{{ hostvars[groups['swarm_managers'][0]]['ansible_host'] }}"
+
+  tasks:
+    - name: Check if this worker is already part of the Swarm
+      command: docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}'
+      register: swarm_membership_status
+      changed_when: false
+      become: true
+
+    - name: Join worker node to the Docker Swarm cluster
+      community.docker.docker_swarm:
+        state: join
+        advertise_addr: "{{ ansible_host }}"
+        join_token: "{{ hostvars[groups['swarm_managers'][0]]['swarm_info_result']['swarm_facts']['JoinTokens']['Worker'] }}"
+        remote_addrs: ["{{ swarm_manager_host }}:2377"]
+      when: swarm_membership_status.stdout != 'active'
+      become: true

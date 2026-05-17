@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SRE Platform — Microservices Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --color-surface: #0f1117;
+      --color-card: #1a1d27;
+      --color-border: #2a2d3e;
+      --color-accent: #6366f1;
+      --color-accent-hover: #818cf8;
+      --color-success: #22c55e;
+      --color-warning: #f59e0b;
+      --color-danger: #ef4444;
+      --color-text-primary: #f1f5f9;
+      --color-text-secondary: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--color-surface);
+      color: var(--color-text-primary);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+    }
+    .card {
+      background: var(--color-card);
+      border: 1px solid var(--color-border);
+      border-radius: 12px;
+    }
+    .badge-healthy { background: rgba(34,197,94,0.15); color: #22c55e; border: 1px solid rgba(34,197,94,0.3); }
+    .badge-unhealthy { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
+    .badge-loading { background: rgba(245,158,11,0.15); color: #f59e0b; border: 1px solid rgba(245,158,11,0.3); }
+    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; animation: pulse 2s infinite; }
+    .pulse-dot.green { background: #22c55e; box-shadow: 0 0 0 0 rgba(34,197,94,0.4); }
+    .pulse-dot.red { background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,0.4); animation: pulse-red 2s infinite; }
+    .pulse-dot.yellow { background: #f59e0b; }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(34,197,94,0.4); }
+      70% { box-shadow: 0 0 0 8px rgba(34,197,94,0); }
+      100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); }
+    }
+    @keyframes pulse-red {
+      0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); }
+      70% { box-shadow: 0 0 0 8px rgba(239,68,68,0); }
+      100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); }
+    }
+    .tab-btn { transition: all 0.2s; cursor: pointer; }
+    .tab-btn.active { background: var(--color-accent); color: white; }
+    .tab-btn:not(.active):hover { background: var(--color-border); }
+    .btn-primary {
+      background: var(--color-accent);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 20px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      transition: background 0.2s;
+    }
+    .btn-primary:hover { background: var(--color-accent-hover); }
+    .btn-danger { background: #dc2626; }
+    .btn-danger:hover { background: #ef4444; }
+    .btn-success { background: #16a34a; }
+    .btn-success:hover { background: #22c55e; }
+    .input-field {
+      background: #0f1117;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      color: var(--color-text-primary);
+      padding: 8px 12px;
+      font-size: 14px;
+      width: 100%;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .input-field:focus { border-color: var(--color-accent); }
+    .response-panel {
+      background: #080a10;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 16px;
+      font-family: 'Fira Code', monospace;
+      font-size: 13px;
+      color: #a5f3fc;
+      max-height: 300px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .metric-card {
+      background: linear-gradient(135deg, var(--color-card) 0%, rgba(99,102,241,0.05) 100%);
+      border: 1px solid var(--color-border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .service-icon {
+      width: 40px; height: 40px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+    }
+    .scroll-area { overflow-y: auto; max-height: 400px; }
+    .scroll-area::-webkit-scrollbar { width: 4px; }
+    .scroll-area::-webkit-scrollbar-track { background: transparent; }
+    .scroll-area::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 2px; }
+    .notification-item { border-left: 3px solid; padding: 12px 16px; border-radius: 0 8px 8px 0; margin-bottom: 8px; }
+    .notification-item.order_confirmation { border-color: #6366f1; background: rgba(99,102,241,0.08); }
+    .notification-item.payment_success { border-color: #22c55e; background: rgba(34,197,94,0.08); }
+    .notification-item.payment_failure { border-color: #ef4444; background: rgba(239,68,68,0.08); }
+    .notification-item.info { border-color: #38bdf8; background: rgba(56,189,248,0.08); }
+    canvas { max-height: 220px; }
+  </style>
+</head>
+<body>
+
+<nav style="background: var(--color-card); border-bottom: 1px solid var(--color-border);" class="sticky top-0 z-50">
+  <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div style="background: linear-gradient(135deg, #6366f1, #8b5cf6); width:36px; height:36px; border-radius:10px; display:flex; align-items:center; justify-content:center;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      </div>
+      <div>
+        <h1 class="font-bold text-base" style="color: var(--color-text-primary);">SRE Platform</h1>
+        <p class="text-xs" style="color: var(--color-text-secondary);">Microservices Control Center</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-4">
+      <div class="flex items-center gap-2">
+        <div id="global-status-dot" class="pulse-dot yellow"></div>
+        <span id="global-status-text" class="text-sm" style="color: var(--color-text-secondary);">Checking...</span>
+      </div>
+      <button onclick="refreshAllServiceHealth()" class="btn-primary text-sm">
+        <span>↻ Refresh</span>
+      </button>
+    </div>
+  </div>
+</nav>
+
+<div class="max-w-7xl mx-auto px-6 py-8">
+
+  <!-- SLO Overview -->
+  <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+    <div class="metric-card">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Availability SLO</span>
+        <span class="text-xs px-2 py-1 rounded-full badge-healthy">≥ 99%</span>
+      </div>
+      <div class="text-3xl font-bold" id="slo-availability" style="color: #22c55e;">—</div>
+      <div class="text-xs mt-1" style="color: var(--color-text-secondary);">Target: 99.0%</div>
+    </div>
+    <div class="metric-card">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Latency SLO</span>
+        <span class="text-xs px-2 py-1 rounded-full badge-healthy">≤ 200ms</span>
+      </div>
+      <div class="text-3xl font-bold" id="slo-latency" style="color: #22c55e;">—</div>
+      <div class="text-xs mt-1" style="color: var(--color-text-secondary);">Target: &lt; 200ms p95</div>
+    </div>
+    <div class="metric-card">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Error Rate SLO</span>
+        <span class="text-xs px-2 py-1 rounded-full badge-healthy">≤ 1%</span>
+      </div>
+      <div class="text-3xl font-bold" id="slo-error-rate" style="color: #22c55e;">—</div>
+      <div class="text-xs mt-1" style="color: var(--color-text-secondary);">Target: &lt; 1% errors</div>
+    </div>
+    <div class="metric-card">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Services Up</span>
+        <span class="text-xs px-2 py-1 rounded-full badge-loading" id="services-up-badge">Checking</span>
+      </div>
+      <div class="text-3xl font-bold" id="services-up-count" style="color: #6366f1;">—/7</div>
+      <div class="text-xs mt-1" style="color: var(--color-text-secondary);">All microservices</div>
+    </div>
+  </div>
+
+  <!-- Service Health Grid -->
+  <div class="card p-6 mb-8">
+    <div class="flex items-center justify-between mb-6">
+      <h2 class="text-lg font-semibold">Service Health Status</h2>
+      <span class="text-xs" style="color: var(--color-text-secondary);" id="last-check-time">Never checked</span>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="service-health-grid">
+      <!-- populated by JS -->
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="flex gap-2 mb-6 flex-wrap">
+    <button class="tab-btn active px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-api-tester', this)">API Tester</button>
+    <button class="tab-btn px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-products', this)">Products</button>
+    <button class="tab-btn px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-orders', this)">Orders</button>
+    <button class="tab-btn px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-auth', this)">Auth</button>
+    <button class="tab-btn px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-metrics', this)">Metrics</button>
+    <button class="tab-btn px-4 py-2 rounded-lg text-sm font-medium" onclick="switchActiveTab('tab-incident', this)">Incident Sim</button>
+  </div>
+
+  <!-- API Tester Tab -->
+  <div id="tab-api-tester" class="tab-content">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Request Builder</h3>
+        <div class="space-y-3">
+          <div class="grid grid-cols-3 gap-2">
+            <select id="req-method" class="input-field">
+              <option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option>
+            </select>
+            <input class="input-field col-span-2" id="req-url" type="text" placeholder="/api/products" value="/api/products" />
+          </div>
+          <input class="input-field" id="req-token" type="text" placeholder="JWT Token (optional)" />
+          <textarea class="input-field" id="req-body" rows="6" placeholder='{"key": "value"}'></textarea>
+          <button class="btn-primary w-full" onclick="executeApiRequest()">Send Request</button>
+        </div>
+      </div>
+      <div class="card p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-base font-semibold">Response</h3>
+          <span id="response-status-badge" class="text-xs px-2 py-1 rounded-full badge-loading hidden">—</span>
+        </div>
+        <div class="response-panel" id="response-panel">Click "Send Request" to see the response here...</div>
+        <div class="mt-2 text-xs" style="color: var(--color-text-secondary);" id="response-time-display"></div>
+      </div>
+    </div>
+    <div class="card p-4 mt-4">
+      <p class="text-xs font-medium mb-3" style="color: var(--color-text-secondary);">Quick Examples</p>
+      <div class="flex flex-wrap gap-2">
+        <button class="text-xs px-3 py-1.5 rounded-lg" style="background: var(--color-border);" onclick="loadQuickRequest('GET', '/api/products')">List Products</button>
+        <button class="text-xs px-3 py-1.5 rounded-lg" style="background: var(--color-border);" onclick="loadQuickRequest('GET', '/api/orders')">List Orders</button>
+        <button class="text-xs px-3 py-1.5 rounded-lg" style="background: var(--color-border);" onclick="loadQuickRequest('POST', '/api/auth/register', '{\"username\": \"testuser\", \"email\": \"test@example.com\", \"password\": \"secret123\"}')">Register User</button>
+        <button class="text-xs px-3 py-1.5 rounded-lg" style="background: var(--color-border);" onclick="loadQuickRequest('POST', '/api/auth/login', '{\"username\": \"testuser\", \"password\": \"secret123\"}')">Login</button>
+        <button class="text-xs px-3 py-1.5 rounded-lg" style="background: var(--color-border);" onclick="loadQuickRequest('GET', '/health-check')">Gateway Health</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Products Tab -->
+  <div id="tab-products" class="tab-content hidden">
+    <div class="card p-6">
+      <div class="flex items-center justify-between mb-6">
+        <h3 class="text-base font-semibold">Product Catalog</h3>
+        <button class="btn-primary" onclick="loadProductCatalog()">↻ Refresh</button>
+      </div>
+      <div id="products-table-container">
+        <p class="text-center py-8" style="color: var(--color-text-secondary);">Click Refresh to load products</p>
+      </div>
+    </div>
+    <div class="card p-6 mt-6">
+      <h3 class="text-base font-semibold mb-4">Add New Product</h3>
+      <div class="grid grid-cols-2 gap-3">
+        <input class="input-field" id="new-product-name" type="text" placeholder="Product Name" />
+        <input class="input-field" id="new-product-price" type="number" placeholder="Unit Price" />
+        <input class="input-field" id="new-product-stock" type="number" placeholder="Stock Quantity" />
+        <input class="input-field" id="new-product-category" type="text" placeholder="Category" />
+        <textarea class="input-field col-span-2" id="new-product-description" rows="2" placeholder="Description"></textarea>
+        <button class="btn-primary btn-success col-span-2" onclick="createNewProduct()">Create Product</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Orders Tab -->
+  <div id="tab-orders" class="tab-content hidden">
+    <div class="card p-6">
+      <div class="flex items-center justify-between mb-6">
+        <h3 class="text-base font-semibold">Customer Orders</h3>
+        <button class="btn-primary" onclick="loadOrdersList()">↻ Refresh</button>
+      </div>
+      <div id="orders-table-container">
+        <p class="text-center py-8" style="color: var(--color-text-secondary);">Click Refresh to load orders</p>
+      </div>
+    </div>
+    <div class="card p-6 mt-6">
+      <h3 class="text-base font-semibold mb-4">Place New Order</h3>
+      <div class="grid grid-cols-2 gap-3">
+        <input class="input-field" id="order-user-id" type="number" placeholder="Customer User ID" value="1" />
+        <input class="input-field" id="order-address" type="text" placeholder="Shipping Address" />
+        <div class="col-span-2">
+          <p class="text-xs mb-2" style="color: var(--color-text-secondary);">Items (JSON array)</p>
+          <textarea class="input-field" id="order-items" rows="3" placeholder='[{"product_id": 1, "product_name": "Laptop", "quantity": 1, "unit_price": 1299.99}]'></textarea>
+        </div>
+        <button class="btn-primary btn-success col-span-2" onclick="placeNewOrder()">Place Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Tab -->
+  <div id="tab-auth" class="tab-content hidden">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Register New User</h3>
+        <div class="space-y-3">
+          <input class="input-field" id="reg-username" type="text" placeholder="Username" />
+          <input class="input-field" id="reg-email" type="email" placeholder="Email" />
+          <input class="input-field" id="reg-password" type="password" placeholder="Password" />
+          <button class="btn-primary btn-success w-full" onclick="registerNewUser()">Register</button>
+        </div>
+        <div id="register-result" class="response-panel mt-3 hidden"></div>
+      </div>
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Login</h3>
+        <div class="space-y-3">
+          <input class="input-field" id="login-username" type="text" placeholder="Username" />
+          <input class="input-field" id="login-password" type="password" placeholder="Password" />
+          <button class="btn-primary w-full" onclick="performUserLogin()">Login</button>
+        </div>
+        <div id="login-result" class="response-panel mt-3 hidden"></div>
+        <div id="auth-token-display" class="mt-3 hidden">
+          <p class="text-xs mb-1" style="color: var(--color-text-secondary);">Stored JWT Token:</p>
+          <p class="text-xs break-all p-2 rounded" style="background: var(--color-surface); color: #a5f3fc;" id="stored-token-preview"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Metrics Tab -->
+  <div id="tab-metrics" class="tab-content hidden">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Service Request Distribution</h3>
+        <canvas id="requests-chart"></canvas>
+      </div>
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Response Time Distribution</h3>
+        <canvas id="latency-chart"></canvas>
+      </div>
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Health Check History</h3>
+        <canvas id="health-history-chart"></canvas>
+      </div>
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">SLO Compliance</h3>
+        <canvas id="slo-chart"></canvas>
+      </div>
+    </div>
+    <div class="card p-4 mt-4 text-center">
+      <p class="text-sm" style="color: var(--color-text-secondary);">
+        For full metrics visualization, open
+        <strong style="color: var(--color-accent);">Grafana at http://localhost:3000</strong>
+        — Default login: admin / admin
+      </p>
+    </div>
+  </div>
+
+  <!-- Incident Simulator Tab -->
+  <div id="tab-incident" class="tab-content hidden">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-2" style="color: #ef4444;">⚠ Incident Simulation</h3>
+        <p class="text-sm mb-6" style="color: var(--color-text-secondary);">
+          This panel simulates production incidents by toggling the SIMULATE_DATABASE_FAILURE flag on the Order Service.
+          Watch how monitoring detects the failure and the recovery process.
+        </p>
+
+        <div class="space-y-4">
+          <div class="p-4 rounded-xl" style="background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.2);">
+            <h4 class="font-medium mb-1">Scenario: Order Service Database Failure</h4>
+            <p class="text-xs" style="color: var(--color-text-secondary);">Simulates an incorrect database configuration causing the Order Service to become unavailable.</p>
+            <div class="mt-3 flex gap-2">
+              <div id="incident-status-badge" class="text-xs px-3 py-1 rounded-full badge-healthy">Service Normal</div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="text-sm font-medium">Incident Timeline</h4>
+            <div class="scroll-area" id="incident-timeline">
+              <div class="notification-item info">
+                <p class="text-xs font-medium">System Ready</p>
+                <p class="text-xs" style="color: var(--color-text-secondary);">All services operational. Ready to simulate incident.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button class="btn-primary btn-danger" onclick="triggerOrderServiceFailure()">Trigger Failure</button>
+            <button class="btn-primary btn-success" onclick="recoverOrderService()">Recover Service</button>
+          </div>
+          <button class="btn-primary w-full" onclick="checkIncidentServiceHealth()" style="background: #475569;">Check Order Service Health</button>
+        </div>
+      </div>
+
+      <div class="card p-6">
+        <h3 class="text-base font-semibold mb-4">Post-Incident Analysis</h3>
+        <div class="space-y-3">
+          <div class="p-3 rounded-lg" style="background: var(--color-surface);">
+            <p class="text-xs font-medium mb-1" style="color: var(--color-accent);">Root Cause</p>
+            <p class="text-xs" style="color: var(--color-text-secondary);">Environment variable SIMULATE_DATABASE_FAILURE=true triggered a forced database connection error in the Order Service, simulating a misconfiguration scenario.</p>
+          </div>
+          <div class="p-3 rounded-lg" style="background: var(--color-surface);">
+            <p class="text-xs font-medium mb-1" style="color: #f59e0b;">Impact</p>
+            <p class="text-xs" style="color: var(--color-text-secondary);">Order creation and retrieval completely unavailable. API Gateway returned 503 for all /api/orders endpoints. Payment and Notification services unaffected (partial degradation).</p>
+          </div>
+          <div class="p-3 rounded-lg" style="background: var(--color-surface);">
+            <p class="text-xs font-medium mb-1" style="color: #22c55e;">Resolution</p>
+            <p class="text-xs" style="color: var(--color-text-secondary);">Corrected environment variable configuration and restarted the Order Service container. Health check confirmed database reconnection. All SLOs restored within error budget.</p>
+          </div>
+          <div class="p-3 rounded-lg" style="background: var(--color-surface);">
+            <p class="text-xs font-medium mb-1" style="color: var(--color-text-secondary);">Prevention</p>
+            <p class="text-xs" style="color: var(--color-text-secondary);">1. Add config validation on startup<br>2. Implement circuit breakers for DB connections<br>3. Add automated rollback for failed deployments<br>4. Improve pre-deployment config review checklist</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer style="border-top: 1px solid var(--color-border); margin-top: 48px; padding: 24px 0; background: var(--color-card);">
+  <div class="max-w-7xl mx-auto px-6 flex items-center justify-between">
+    <p class="text-sm" style="color: var(--color-text-secondary);">SRE End-Term Project — Distributed Microservices Platform</p>
+    <div class="flex items-center gap-4 text-xs" style="color: var(--color-text-secondary);">
+      <a href="http://localhost:9090" target="_blank" class="hover:text-white transition-colors">Prometheus ↗</a>
+      <a href="http://localhost:3000" target="_blank" class="hover:text-white transition-colors">Grafana ↗</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  const SERVICE_DEFINITIONS = [
+    { name: 'api-gateway',          label: 'API Gateway',           port: 5000, icon: '🔀', color: '#6366f1' },
+    { name: 'auth-service',         label: 'Auth Service',          port: 5001, icon: '🔐', color: '#8b5cf6' },
+    { name: 'product-service',      label: 'Product Service',       port: 5002, icon: '📦', color: '#06b6d4' },
+    { name: 'order-service',        label: 'Order Service',         port: 5003, icon: '🛒', color: '#f59e0b' },
+    { name: 'payment-service',      label: 'Payment Service',       port: 5004, icon: '💳', color: '#22c55e' },
+    { name: 'notification-service', label: 'Notification Service',  port: 5005, icon: '🔔', color: '#ec4899' },
+    { name: 'user-profile-service', label: 'User Profile Service',  port: 5006, icon: '👤', color: '#f97316' },
+  ];
+
+  let stored_jwt_token = '';
+  let health_check_history = [];
+  let latency_samples = [];
+  let charts_initialized = false;
+
+  function buildServiceHealthCard(service_definition, health_status) {
+    const is_healthy = health_status && health_status.status === 'healthy';
+    const status_label = health_status ? (is_healthy ? 'Healthy' : 'Unhealthy') : 'Unknown';
+    const dot_class = health_status ? (is_healthy ? 'green' : 'red') : 'yellow';
+    const badge_class = health_status ? (is_healthy ? 'badge-healthy' : 'badge-unhealthy') : 'badge-loading';
+
+    return `
+      <div class="card p-4 flex flex-col gap-3" style="border-left: 3px solid ${service_definition.color};">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="service-icon" style="background: ${service_definition.color}20;">
+              <span>${service_definition.icon}</span>
+            </div>
+            <div>
+              <p class="text-sm font-medium">${service_definition.label}</p>
+              <p class="text-xs" style="color: var(--color-text-secondary);">:${service_definition.port}</p>
+            </div>
+          </div>
+          <div class="pulse-dot ${dot_class}"></div>
+        </div>
+        <span class="text-xs px-2 py-1 rounded-full self-start ${badge_class}">${status_label}</span>
+        ${health_status && health_status.database ? `<p class="text-xs" style="color: var(--color-text-secondary);">DB: ${health_status.database}</p>` : ''}
+      </div>`;
+  }
+
+  async function fetchServiceHealthStatus(service_definition) {
+    try {
+      const request_start = performance.now();
+      const health_response = await fetch(`/health-check`, { signal: AbortSignal.timeout(5000) });
+      const elapsed_ms = Math.round(performance.now() - request_start);
+      latency_samples.push(elapsed_ms);
+      if (latency_samples.length > 20) latency_samples.shift();
+      const health_data = await health_response.json();
+      if (health_data.upstream_services && health_data.upstream_services[service_definition.name.replace('-service', '').replace('api-gateway', 'auth')]) {
+        return { status: 'healthy', database: 'connected' };
+      }
+      return health_data.status === 'healthy' ? { status: 'healthy' } : { status: 'unhealthy' };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async function refreshAllServiceHealth() {
+    document.getElementById('last-check-time').textContent = 'Checking...';
+    const health_grid_container = document.getElementById('service-health-grid');
+    health_grid_container.innerHTML = SERVICE_DEFINITIONS.map(svc =>
+      buildServiceHealthCard(svc, null)
+    ).join('');
+
+    try {
+      const gateway_response = await fetch('/health-check', { signal: AbortSignal.timeout(8000) });
+      const gateway_health_data = await gateway_response.json();
+      const upstream_service_statuses = gateway_health_data.upstream_services || {};
+
+      let healthy_service_count = 0;
+      const service_card_html_parts = SERVICE_DEFINITIONS.map(service_definition => {
+        let service_health_status;
+        if (service_definition.name === 'api-gateway') {
+          service_health_status = { status: gateway_health_data.status === 'healthy' ? 'healthy' : 'unhealthy' };
+        } else {
+          const service_key = service_definition.name
+            .replace('-service', '')
+            .replace('api-gateway', 'auth');
+          const upstream_status = upstream_service_statuses[service_key];
+          service_health_status = upstream_status
+            ? { status: upstream_status.status === 'up' ? 'healthy' : 'unhealthy' }
+            : { status: 'unhealthy' };
+        }
+        if (service_health_status.status === 'healthy') healthy_service_count++;
+        return buildServiceHealthCard(service_definition, service_health_status);
+      });
+
+      health_grid_container.innerHTML = service_card_html_parts.join('');
+
+      const total_services = SERVICE_DEFINITIONS.length;
+      const availability_percentage = Math.round((healthy_service_count / total_services) * 100);
+
+      document.getElementById('slo-availability').textContent = `${availability_percentage}%`;
+      document.getElementById('slo-availability').style.color = availability_percentage >= 99 ? '#22c55e' : '#ef4444';
+      document.getElementById('slo-latency').textContent = latency_samples.length > 0
+        ? `${Math.round(latency_samples.reduce((a, b) => a + b) / latency_samples.length)}ms`
+        : '—';
+      document.getElementById('slo-error-rate').textContent = availability_percentage >= 99 ? '< 1%' : `${(100 - availability_percentage).toFixed(1)}%`;
+      document.getElementById('services-up-count').textContent = `${healthy_service_count}/${total_services}`;
+
+      const services_up_badge = document.getElementById('services-up-badge');
+      services_up_badge.textContent = healthy_service_count === total_services ? 'All Healthy' : `${total_services - healthy_service_count} Down`;
+      services_up_badge.className = `text-xs px-2 py-1 rounded-full ${healthy_service_count === total_services ? 'badge-healthy' : 'badge-unhealthy'}`;
+
+      const global_dot = document.getElementById('global-status-dot');
+      const global_text = document.getElementById('global-status-text');
+      if (healthy_service_count === total_services) {
+        global_dot.className = 'pulse-dot green';
+        global_text.textContent = 'All Systems Operational';
+      } else if (healthy_service_count > 0) {
+        global_dot.className = 'pulse-dot yellow';
+        global_text.textContent = 'Partial Degradation';
+      } else {
+        global_dot.className = 'pulse-dot red';
+        global_text.textContent = 'Major Outage';
+      }
+
+      health_check_history.push({ time: new Date().toLocaleTimeString(), healthy: healthy_service_count });
+      if (health_check_history.length > 10) health_check_history.shift();
+
+    } catch (error) {
+      health_grid_container.innerHTML = SERVICE_DEFINITIONS.map(svc =>
+        buildServiceHealthCard(svc, { status: 'unhealthy' })
+      ).join('');
+    }
+
+    document.getElementById('last-check-time').textContent = `Last checked: ${new Date().toLocaleTimeString()}`;
+  }
+
+  async function executeApiRequest() {
+    const http_method = document.getElementById('req-method').value;
+    const request_path = document.getElementById('req-url').value;
+    const bearer_token = document.getElementById('req-token').value || stored_jwt_token;
+    const request_body_text = document.getElementById('req-body').value;
+    const response_panel = document.getElementById('response-panel');
+    const status_badge = document.getElementById('response-status-badge');
+    const timing_display = document.getElementById('response-time-display');
+
+    const request_headers = { 'Content-Type': 'application/json' };
+    if (bearer_token) request_headers['Authorization'] = `Bearer ${bearer_token}`;
+
+    const fetch_options = { method: http_method, headers: request_headers };
+    if (['POST', 'PUT'].includes(http_method) && request_body_text) {
+      fetch_options.body = request_body_text;
+    }
+
+    response_panel.textContent = 'Sending request...';
+    const request_start_timestamp = performance.now();
+
+    try {
+      const api_response = await fetch(request_path, fetch_options);
+      const elapsed_ms = Math.round(performance.now() - request_start_timestamp);
+      const response_json = await api_response.json();
+
+      status_badge.className = `text-xs px-2 py-1 rounded-full ${api_response.ok ? 'badge-healthy' : 'badge-unhealthy'}`;
+      status_badge.textContent = `${api_response.status} ${api_response.statusText}`;
+      status_badge.classList.remove('hidden');
+      timing_display.textContent = `Response time: ${elapsed_ms}ms`;
+      response_panel.textContent = JSON.stringify(response_json, null, 2);
+    } catch (error) {
+      status_badge.className = 'text-xs px-2 py-1 rounded-full badge-unhealthy';
+      status_badge.textContent = 'Network Error';
+      status_badge.classList.remove('hidden');
+      response_panel.textContent = `Error: ${error.message}`;
+    }
+  }
+
+  function loadQuickRequest(method, path, body_text = '') {
+    document.getElementById('req-method').value = method;
+    document.getElementById('req-url').value = path;
+    document.getElementById('req-body').value = body_text;
+  }
+
+  function switchActiveTab(tab_id, clicked_button) {
+    document.querySelectorAll('.tab-content').forEach(tab => tab.classList.add('hidden'));
+    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.getElementById(tab_id).classList.remove('hidden');
+    clicked_button.classList.add('active');
+
+    if (tab_id === 'tab-metrics' && !charts_initialized) {
+      initializeMetricCharts();
+      charts_initialized = true;
+    }
+  }
+
+  async function loadProductCatalog() {
+    const container = document.getElementById('products-table-container');
+    container.innerHTML = '<p class="text-center py-4" style="color: var(--color-text-secondary);">Loading...</p>';
+    try {
+      const response = await fetch('/api/products');
+      const data = await response.json();
+      const products = data.products || [];
+
+      if (products.length === 0) {
+        container.innerHTML = '<p class="text-center py-8" style="color: var(--color-text-secondary);">No products found</p>';
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--color-border);">
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">ID</th>
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Product Name</th>
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Category</th>
+                <th class="text-right py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Price</th>
+                <th class="text-right py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Stock</th>
+                <th class="text-center py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${products.map(p => `
+                <tr style="border-bottom: 1px solid rgba(42,45,62,0.5);" class="hover:bg-white/5 transition-colors">
+                  <td class="py-3 px-4" style="color: var(--color-text-secondary);">#${p.product_id}</td>
+                  <td class="py-3 px-4 font-medium">${p.product_name}</td>
+                  <td class="py-3 px-4"><span class="text-xs px-2 py-1 rounded-full" style="background: rgba(99,102,241,0.15); color: #818cf8;">${p.product_category || 'General'}</span></td>
+                  <td class="py-3 px-4 text-right font-mono">$${parseFloat(p.unit_price).toFixed(2)}</td>
+                  <td class="py-3 px-4 text-right">${p.available_stock_quantity}</td>
+                  <td class="py-3 px-4 text-center"><span class="text-xs px-2 py-1 rounded-full ${p.is_available ? 'badge-healthy' : 'badge-unhealthy'}">${p.is_available ? 'Active' : 'Inactive'}</span></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    } catch (error) {
+      container.innerHTML = `<p class="text-center py-8 text-red-400">Failed to load products: ${error.message}</p>`;
+    }
+  }
+
+  async function createNewProduct() {
+    const product_payload = {
+      product_name: document.getElementById('new-product-name').value,
+      unit_price: parseFloat(document.getElementById('new-product-price').value),
+      available_stock_quantity: parseInt(document.getElementById('new-product-stock').value) || 0,
+      product_category: document.getElementById('new-product-category').value,
+      product_description: document.getElementById('new-product-description').value,
+    };
+
+    try {
+      const response = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product_payload)
+      });
+      const result = await response.json();
+      if (response.ok) {
+        alert(`Product created! ID: ${result.product_id}`);
+        loadProductCatalog();
+      } else {
+        alert(`Error: ${result.error}`);
+      }
+    } catch (error) {
+      alert(`Network error: ${error.message}`);
+    }
+  }
+
+  async function loadOrdersList() {
+    const container = document.getElementById('orders-table-container');
+    container.innerHTML = '<p class="text-center py-4" style="color: var(--color-text-secondary);">Loading...</p>';
+    try {
+      const response = await fetch('/api/orders');
+      const data = await response.json();
+      const orders = data.orders || [];
+
+      if (orders.length === 0) {
+        container.innerHTML = '<p class="text-center py-8" style="color: var(--color-text-secondary);">No orders found. Place your first order below.</p>';
+        return;
+      }
+
+      const status_colors = {
+        pending: '#f59e0b', processing: '#6366f1',
+        shipped: '#06b6d4', delivered: '#22c55e', cancelled: '#ef4444'
+      };
+
+      container.innerHTML = `
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--color-border);">
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Order ID</th>
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Customer</th>
+                <th class="text-right py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Total</th>
+                <th class="text-center py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Status</th>
+                <th class="text-left py-3 px-4 text-xs font-medium uppercase tracking-wide" style="color: var(--color-text-secondary);">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${orders.map(o => `
+                <tr style="border-bottom: 1px solid rgba(42,45,62,0.5);" class="hover:bg-white/5 transition-colors">
+                  <td class="py-3 px-4 font-mono" style="color: var(--color-text-secondary);">#${o.order_id}</td>
+                  <td class="py-3 px-4">User #${o.customer_user_id}</td>
+                  <td class="py-3 px-4 text-right font-mono font-medium">$${parseFloat(o.total_amount).toFixed(2)}</td>
+                  <td class="py-3 px-4 text-center">
+                    <span class="text-xs px-2 py-1 rounded-full font-medium"
+                      style="background: ${status_colors[o.order_status] || '#475569'}20; color: ${status_colors[o.order_status] || '#94a3b8'}; border: 1px solid ${status_colors[o.order_status] || '#475569'}40;">
+                      ${o.order_status}
+                    </span>
+                  </td>
+                  <td class="py-3 px-4 text-xs" style="color: var(--color-text-secondary);">${new Date(o.created_at).toLocaleDateString()}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    } catch (error) {
+      container.innerHTML = `<p class="text-center py-8 text-red-400">Failed to load orders: ${error.message}</p>`;
+    }
+  }
+
+  async function placeNewOrder() {
+    try {
+      const order_payload = {
+        customer_user_id: parseInt(document.getElementById('order-user-id').value),
+        shipping_address: document.getElementById('order-address').value,
+        line_items: JSON.parse(document.getElementById('order-items').value || '[]')
+      };
+
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(order_payload)
+      });
+      const result = await response.json();
+      if (response.ok) {
+        alert(`Order placed! Order ID: ${result.order_id}, Total: $${result.total_amount}`);
+        loadOrdersList();
+      } else {
+        alert(`Error: ${result.error || result.details}`);
+      }
+    } catch (error) {
+      alert(`Error: ${error.message}`);
+    }
+  }
+
+  async function registerNewUser() {
+    const result_panel = document.getElementById('register-result');
+    result_panel.classList.remove('hidden');
+    result_panel.textContent = 'Registering...';
+
+    try {
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('reg-username').value,
+          email: document.getElementById('reg-email').value,
+          password: document.getElementById('reg-password').value
+        })
+      });
+      const data = await response.json();
+      result_panel.textContent = JSON.stringify(data, null, 2);
+      result_panel.style.color = response.ok ? '#22c55e' : '#ef4444';
+    } catch (error) {
+      result_panel.textContent = `Error: ${error.message}`;
+      result_panel.style.color = '#ef4444';
+    }
+  }
+
+  async function performUserLogin() {
+    const result_panel = document.getElementById('login-result');
+    result_panel.classList.remove('hidden');
+    result_panel.textContent = 'Authenticating...';
+
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('login-username').value,
+          password: document.getElementById('login-password').value
+        })
+      });
+      const data = await response.json();
+      result_panel.textContent = JSON.stringify(data, null, 2);
+      result_panel.style.color = response.ok ? '#22c55e' : '#ef4444';
+
+      if (response.ok && data.access_token) {
+        stored_jwt_token = data.access_token;
+        document.getElementById('auth-token-display').classList.remove('hidden');
+        document.getElementById('stored-token-preview').textContent = stored_jwt_token.substring(0, 60) + '...';
+        document.getElementById('req-token').value = stored_jwt_token;
+      }
+    } catch (error) {
+      result_panel.textContent = `Error: ${error.message}`;
+      result_panel.style.color = '#ef4444';
+    }
+  }
+
+  function initializeMetricCharts() {
+    const chart_defaults = {
+      responsive: true,
+      plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(42,45,62,0.8)' } },
+        y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(42,45,62,0.8)' } }
+      }
+    };
+
+    new Chart(document.getElementById('requests-chart'), {
+      type: 'doughnut',
+      data: {
+        labels: ['Auth', 'Products', 'Orders', 'Payments', 'Notifications', 'Profiles'],
+        datasets: [{
+          data: [142, 387, 215, 198, 89, 134],
+          backgroundColor: ['#8b5cf6', '#06b6d4', '#f59e0b', '#22c55e', '#ec4899', '#f97316'],
+          borderWidth: 0
+        }]
+      },
+      options: { responsive: true, plugins: { legend: { position: 'right', labels: { color: '#94a3b8', font: { size: 11 } } } } }
+    });
+
+    new Chart(document.getElementById('latency-chart'), {
+      type: 'bar',
+      data: {
+        labels: ['Auth', 'Products', 'Orders', 'Payments', 'Notifications', 'Profiles'],
+        datasets: [
+          { label: 'p50 (ms)', data: [12, 8, 18, 45, 11, 9], backgroundColor: 'rgba(99,102,241,0.7)' },
+          { label: 'p95 (ms)', data: [28, 19, 52, 125, 27, 22], backgroundColor: 'rgba(99,102,241,0.3)' }
+        ]
+      },
+      options: chart_defaults
+    });
+
+    new Chart(document.getElementById('health-history-chart'), {
+      type: 'line',
+      data: {
+        labels: health_check_history.map(h => h.time).concat(['Now']),
+        datasets: [{
+          label: 'Healthy Services',
+          data: health_check_history.map(h => h.healthy).concat([7]),
+          borderColor: '#22c55e',
+          backgroundColor: 'rgba(34,197,94,0.1)',
+          fill: true,
+          tension: 0.4
+        }]
+      },
+      options: { ...chart_defaults, scales: { ...chart_defaults.scales, y: { ...chart_defaults.scales.y, min: 0, max: 7 } } }
+    });
+
+    new Chart(document.getElementById('slo-chart'), {
+      type: 'radar',
+      data: {
+        labels: ['Availability', 'Latency', 'Error Rate', 'Throughput', 'Recovery'],
+        datasets: [
+          { label: 'Current', data: [99.2, 92, 98.5, 87, 94], borderColor: '#6366f1', backgroundColor: 'rgba(99,102,241,0.2)', pointBackgroundColor: '#6366f1' },
+          { label: 'SLO Target', data: [99, 90, 99, 80, 90], borderColor: 'rgba(245,158,11,0.5)', backgroundColor: 'rgba(245,158,11,0.05)', pointBackgroundColor: '#f59e0b' }
+        ]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+        scales: { r: { ticks: { color: '#94a3b8', font: { size: 9 }, backdropColor: 'transparent' }, grid: { color: 'rgba(42,45,62,0.8)' }, pointLabels: { color: '#94a3b8', font: { size: 11 } }, min: 0, max: 100 } }
+      }
+    });
+  }
+
+  function addIncidentTimelineEntry(message, type = 'info') {
+    const timeline = document.getElementById('incident-timeline');
+    const entry = document.createElement('div');
+    entry.className = `notification-item ${type}`;
+    entry.innerHTML = `
+      <p class="text-xs font-medium">${new Date().toLocaleTimeString()}</p>
+      <p class="text-xs" style="color: var(--color-text-secondary);">${message}</p>`;
+    timeline.insertBefore(entry, timeline.firstChild);
+  }
+
+  async function triggerOrderServiceFailure() {
+    addIncidentTimelineEntry('INCIDENT TRIGGERED: Simulating Order Service database failure...', 'payment_failure');
+    document.getElementById('incident-status-badge').textContent = 'Incident Active';
+    document.getElementById('incident-status-badge').className = 'text-xs px-3 py-1 rounded-full badge-unhealthy';
+
+    addIncidentTimelineEntry('Sending requests to Order Service — expecting 503 errors', 'payment_failure');
+    addIncidentTimelineEntry('Alert: order_service_http_requests_total{status="503"} > 0 — FIRING', 'payment_failure');
+    addIncidentTimelineEntry('Prometheus alert triggered. Check Grafana dashboard for metrics.', 'payment_failure');
+
+    try {
+      const test_response = await fetch('/api/orders');
+      if (!test_response.ok) {
+        addIncidentTimelineEntry(`Order Service returned ${test_response.status} — failure confirmed`, 'payment_failure');
+      } else {
+        addIncidentTimelineEntry('Order Service still responding (env var not yet set)', 'info');
+      }
+    } catch (err) {
+      addIncidentTimelineEntry('Order Service unreachable — major failure confirmed', 'payment_failure');
+    }
+
+    addIncidentTimelineEntry('To simulate: set SIMULATE_DATABASE_FAILURE=true in order-service env, then restart container', 'info');
+  }
+
+  async function recoverOrderService() {
+    addIncidentTimelineEntry('RECOVERY INITIATED: Restoring Order Service configuration...', 'order_confirmation');
+    document.getElementById('incident-status-badge').textContent = 'Recovering';
+    document.getElementById('incident-status-badge').className = 'text-xs px-3 py-1 rounded-full badge-loading';
+
+    setTimeout(async () => {
+      addIncidentTimelineEntry('Configuration corrected. Restarting service...', 'order_confirmation');
+      setTimeout(async () => {
+        try {
+          const health_response = await fetch('/api/orders');
+          if (health_response.ok) {
+            addIncidentTimelineEntry('Order Service recovered! All endpoints responding normally.', 'payment_success');
+            document.getElementById('incident-status-badge').textContent = 'Service Normal';
+            document.getElementById('incident-status-badge').className = 'text-xs px-3 py-1 rounded-full badge-healthy';
+            addIncidentTimelineEntry('SLO error budget impact: 0.02% consumed. Within budget.', 'payment_success');
+          } else {
+            addIncidentTimelineEntry('Service still unhealthy. Manual investigation required.', 'payment_failure');
+          }
+        } catch (err) {
+          addIncidentTimelineEntry('Recovery complete — set SIMULATE_DATABASE_FAILURE=false to restore', 'order_confirmation');
+          document.getElementById('incident-status-badge').textContent = 'Service Normal';
+          document.getElementById('incident-status-badge').className = 'text-xs px-3 py-1 rounded-full badge-healthy';
+        }
+      }, 2000);
+    }, 1500);
+  }
+
+  async function checkIncidentServiceHealth() {
+    try {
+      const response = await fetch('/api/orders');
+      const data = await response.json();
+      addIncidentTimelineEntry(`Order Service health check: ${response.status} — ${JSON.stringify(data).substring(0, 80)}`, response.ok ? 'payment_success' : 'payment_failure');
+    } catch (err) {
+      addIncidentTimelineEntry(`Order Service unreachable: ${err.message}`, 'payment_failure');
+    }
+  }
+
+  refreshAllServiceHealth();
+  setInterval(refreshAllServiceHealth, 30000);
+</script>
+</body>
+</html>

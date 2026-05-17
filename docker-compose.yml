@@ -1,0 +1,289 @@
+version: '3.8'
+
+networks:
+  sre_platform_network:
+    driver: bridge
+
+volumes:
+  postgres_data_volume:
+  redis_data_volume:
+  prometheus_data_volume:
+  grafana_data_volume:
+
+services:
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: sre_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sre_user
+      POSTGRES_PASSWORD: sre_password_2024
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data_volume:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - sre_platform_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sre_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: sre_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data_volume:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - sre_platform_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    container_name: sre_auth_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: auth_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      JWT_SECRET_KEY: sre-jwt-secret-key-2024-change-in-production
+    ports:
+      - "5001:5001"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  product-service:
+    build:
+      context: ./services/product-service
+      dockerfile: Dockerfile
+    container_name: sre_product_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: product_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+    ports:
+      - "5002:5002"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5002/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  order-service:
+    build:
+      context: ./services/order-service
+      dockerfile: Dockerfile
+    container_name: sre_order_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: order_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+      SIMULATE_DATABASE_FAILURE: "false"
+    ports:
+      - "5003:5003"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5003/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  payment-service:
+    build:
+      context: ./services/payment-service
+      dockerfile: Dockerfile
+    container_name: sre_payment_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: payment_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+      PAYMENT_FAILURE_SIMULATION_RATE: "0.05"
+    ports:
+      - "5004:5004"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5004/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    container_name: sre_notification_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: notification_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+      REDIS_HOST: redis
+    ports:
+      - "5005:5005"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5005/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  user-profile-service:
+    build:
+      context: ./services/user-profile-service
+      dockerfile: Dockerfile
+    container_name: sre_user_profile_service
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: profile_db
+      DATABASE_USER: sre_user
+      DATABASE_PASSWORD: sre_password_2024
+    ports:
+      - "5006:5006"
+    networks:
+      - sre_platform_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5006/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: sre_api_gateway
+    restart: unless-stopped
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:5001
+      PRODUCT_SERVICE_URL: http://product-service:5002
+      ORDER_SERVICE_URL: http://order-service:5003
+      PAYMENT_SERVICE_URL: http://payment-service:5004
+      NOTIFICATION_SERVICE_URL: http://notification-service:5005
+      USER_PROFILE_SERVICE_URL: http://user-profile-service:5006
+    ports:
+      - "5000:5000"
+    networks:
+      - sre_platform_network
+    depends_on:
+      - auth-service
+      - product-service
+      - order-service
+      - payment-service
+      - notification-service
+      - user-profile-service
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sre_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    networks:
+      - sre_platform_network
+    depends_on:
+      - api-gateway
+
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: sre_prometheus
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus/alert.rules.yml:/etc/prometheus/alert.rules.yml
+      - prometheus_data_volume:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--storage.tsdb.retention.time=30d'
+    ports:
+      - "9090:9090"
+    networks:
+      - sre_platform_network
+
+  grafana:
+    image: grafana/grafana:10.1.0
+    container_name: sre_grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data_volume:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    ports:
+      - "3000:3000"
+    networks:
+      - sre_platform_network
+    depends_on:
+      - prometheus

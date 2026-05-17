@@ -1,0 +1,6 @@
+Flask==2.3.3
+Werkzeug==2.3.7
+prometheus-client==0.18.0
+psycopg2-binary==2.9.9
+redis==5.0.1
+gunicorn==21.2.0

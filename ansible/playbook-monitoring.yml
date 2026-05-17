@@ -1,0 +1,48 @@
+---
+- name: Deploy monitoring stack (Prometheus + Grafana) to monitoring node
+  hosts: monitoring_nodes
+  gather_facts: true
+  become: true
+
+  pre_tasks:
+    - name: Ensure Docker is installed on monitoring node
+      command: docker --version
+      changed_when: false
+      register: monitoring_docker_check
+      failed_when: monitoring_docker_check.rc != 0
+
+    - name: Display Docker version on monitoring node
+      debug:
+        msg: "{{ monitoring_docker_check.stdout }}"
+
+  roles:
+    - role: monitoring_setup
+
+  post_tasks:
+    - name: Verify Prometheus targets are being scraped
+      uri:
+        url: "http://localhost:9090/api/v1/targets"
+        method: GET
+        return_content: true
+      register: prometheus_targets_response
+      retries: 5
+      delay: 10
+      until: prometheus_targets_response.status == 200
+
+    - name: Display number of active Prometheus scrape targets
+      debug:
+        msg: "Prometheus is scraping {{ prometheus_targets_response.json.data.activeTargets | length }} active targets"
+
+    - name: Verify Grafana API is accessible
+      uri:
+        url: "http://localhost:3000/api/health"
+        method: GET
+        status_code: 200
+
+    - name: Confirm monitoring deployment success
+      debug:
+        msg:
+          - "Monitoring stack deployed successfully!"
+          - "Prometheus UI: http://{{ ansible_host }}:9090"
+          - "Grafana UI: http://{{ ansible_host }}:3000 (Login: admin / admin)"
+          - "Default dashboard: SRE Platform Overview"

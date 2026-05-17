@@ -1,0 +1,133 @@
+groups:
+  - name: sre_platform_availability_rules
+    interval: 30s
+    rules:
+
+      - alert: ServiceInstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service instance is down"
+          description: "Service {{ $labels.job }} on {{ $labels.instance }} has been down for more than 1 minute."
+
+      - alert: OrderServiceDatabaseFailure
+        expr: rate(order_service_http_requests_total{http_status_code="503"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+          service: order-service
+        annotations:
+          summary: "Order Service is returning 503 errors"
+          description: "Order Service has been returning 503 (Service Unavailable) responses for the past 1 minute. Likely cause: database connection failure."
+
+      - alert: HighErrorRateOnAuthService
+        expr: |
+          rate(auth_service_http_requests_total{http_status_code=~"5.."}[5m])
+          /
+          rate(auth_service_http_requests_total[5m]) > 0.01
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+          service: auth-service
+        annotations:
+          summary: "Auth service error rate exceeds SLO"
+          description: "Auth service error rate is {{ $value | humanizePercentage }} which exceeds the 1% SLO threshold."
+
+      - alert: HighErrorRateOnProductService
+        expr: |
+          rate(product_service_http_requests_total{http_status_code=~"5.."}[5m])
+          /
+          rate(product_service_http_requests_total[5m]) > 0.01
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+          service: product-service
+        annotations:
+          summary: "Product service error rate exceeds SLO"
+          description: "Product service error rate is {{ $value | humanizePercentage }}."
+
+      - alert: HighErrorRateOnOrderService
+        expr: |
+          rate(order_service_http_requests_total{http_status_code=~"5.."}[5m])
+          /
+          rate(order_service_http_requests_total[5m]) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+          service: order-service
+        annotations:
+          summary: "Order service error rate exceeds SLO (CRITICAL)"
+          description: "Order service error rate is {{ $value | humanizePercentage }} which exceeds the 1% SLO threshold."
+
+  - name: sre_platform_latency_rules
+    interval: 30s
+    rules:
+
+      - alert: HighLatencyOnOrderService
+        expr: |
+          histogram_quantile(0.95,
+            rate(order_service_request_duration_seconds_bucket[5m])
+          ) > 0.2
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+          service: order-service
+        annotations:
+          summary: "Order service p95 latency exceeds SLO"
+          description: "Order service p95 latency is {{ $value | humanizeDuration }} which exceeds the 200ms SLO target."
+
+      - alert: HighLatencyOnPaymentService
+        expr: |
+          histogram_quantile(0.95,
+            rate(payment_service_request_duration_seconds_bucket[5m])
+          ) > 0.2
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+          service: payment-service
+        annotations:
+          summary: "Payment service p95 latency exceeds SLO"
+          description: "Payment service p95 latency is {{ $value | humanizeDuration }}."
+
+  - name: sre_platform_capacity_rules
+    interval: 60s
+    rules:
+
+      - alert: LowProductInventory
+        expr: product_service_total_products_in_catalog < 3
+        for: 5m
+        labels:
+          severity: warning
+          team: product
+        annotations:
+          summary: "Product catalog is nearly empty"
+          description: "Only {{ $value }} products remain in the catalog."
+
+      - alert: HighFailedLoginAttempts
+        expr: rate(auth_service_failed_logins_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Elevated failed login attempt rate"
+          description: "Failed login rate is {{ $value }} per second, possible brute force attack."
+
+      - alert: UnreadNotificationsAccumulating
+        expr: notification_service_unread_notifications_count > 1000
+        for: 10m
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "Large number of unread notifications"
+          description: "There are {{ $value }} unread notifications. Notification delivery may be degraded."

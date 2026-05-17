@@ -1,0 +1,98 @@
+---
+- name: Create application directory structure on target host
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: '0755'
+  loop:
+    - /opt/sre-platform
+    - /opt/sre-platform/services
+    - /opt/sre-platform/monitoring
+    - /opt/sre-platform/database
+  become: true
+
+- name: Copy entire project source code to target host
+  synchronize:
+    src: "{{ playbook_dir }}/../"
+    dest: /opt/sre-platform/
+    delete: false
+    recursive: true
+    rsync_opts:
+      - "--exclude=.git"
+      - "--exclude=__pycache__"
+      - "--exclude=*.pyc"
+  become: false
+
+- name: Build Docker images for all microservices
+  community.docker.docker_image:
+    name: "sre-{{ item }}"
+    tag: latest
+    source: build
+    build:
+      path: "/opt/sre-platform/services/{{ item }}"
+      dockerfile: Dockerfile
+    force_source: true
+  loop:
+    - auth-service
+    - product-service
+    - order-service
+    - payment-service
+    - notification-service
+    - user-profile-service
+    - api-gateway
+  become: true
+
+- name: Build Docker image for frontend
+  community.docker.docker_image:
+    name: sre-frontend
+    tag: latest
+    source: build
+    build:
+      path: /opt/sre-platform/frontend
+      dockerfile: Dockerfile
+    force_source: true
+  become: true
+
+- name: Pull required base images for monitoring stack
+  community.docker.docker_image:
+    name: "{{ item }}"
+    source: pull
+  loop:
+    - prom/prometheus:v2.47.0
+    - grafana/grafana:10.1.0
+    - postgres:15-alpine
+    - redis:7-alpine
+  become: true
+
+- name: Deploy the complete application stack using Docker Compose
+  community.docker.docker_compose_v2:
+    project_src: /opt/sre-platform
+    files:
+      - docker-compose.yml
+    state: present
+    pull: never
+  become: true
+  register: deployment_result
+
+- name: Wait for all services to become healthy
+  community.docker.docker_container_info:
+    name: "sre_{{ item }}"
+  loop:
+    - auth_service
+    - product_service
+    - order_service
+    - payment_service
+    - notification_service
+    - user_profile_service
+    - api_gateway
+  register: container_health_info
+  retries: 10
+  delay: 10
+  until: container_health_info.container.State.Status == 'running'
+  become: true
+
+- name: Display deployment completion status
+  debug:
+    msg: "SRE Platform deployed successfully. Frontend: http://{{ ansible_host }}, Grafana: http://{{ ansible_host }}:3000"

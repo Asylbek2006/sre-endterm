@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sre-platform
+  labels:
+    name: sre-platform
+    environment: production
+    managed-by: kubectl

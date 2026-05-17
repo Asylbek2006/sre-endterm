@@ -1,0 +1,29 @@
+---
+- name: Setup Docker environment on all application cluster nodes
+  hosts: application_cluster
+  gather_facts: true
+  become: true
+  vars:
+    ansible_become_method: sudo
+
+  pre_tasks:
+    - name: Verify target hosts are reachable
+      ping:
+
+    - name: Display target host information
+      debug:
+        msg: "Setting up Docker on {{ inventory_hostname }} ({{ ansible_host }}) running {{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+  roles:
+    - role: docker_setup
+
+  post_tasks:
+    - name: Verify Docker is operational after setup
+      command: docker run --rm hello-world
+      changed_when: false
+      become: true
+      register: docker_test_result
+
+    - name: Confirm Docker setup success
+      debug:
+        msg: "Docker setup verified successfully on {{ inventory_hostname }}"
